@@ -35,7 +35,7 @@ def _interp(a: tuple[float, float], b: tuple[float, float], t: float) -> tuple[f
 
 
 async def run(base_url: str, ambulance_id: str, interval_s: float, loops: int) -> None:
-    async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
         for n in range(loops):
             for i in range(len(ROUTE) - 1):
                 for t in (0.0, 0.5):
