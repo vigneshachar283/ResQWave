@@ -75,6 +75,25 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Tiny auto-seed (idempotent; does NOT clear trips by default).
+  seed:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://resqwave:resqwave@postgres:5432/resqwave
+    command: ["python", "-m", "app.seed"]
+    depends_on:
+      backend:
+        condition: service_healthy
 
   frontend:
     build:

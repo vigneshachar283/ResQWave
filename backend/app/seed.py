@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 
-from app.db.models import Ambulance, Hospital, TrafficSignal, point_geom
+from sqlalchemy import delete
+
+from app.db.models import Ambulance, Hospital, TrafficSignal, Trip, point_geom
 from app.db.session import SessionLocal, init_db
 from app.events.schemas import utcnow
 
@@ -143,10 +145,14 @@ SIGNALS: list[dict] = [
 AMBULANCE = {"id": "AMB-01", "callsign": "AMB-01", "status": "AVAILABLE", "lat": RR_NAGAR[0], "lon": RR_NAGAR[1]}
 
 
-async def seed() -> None:
+async def seed(clear_trips: bool = False) -> None:
     await init_db()
     now = utcnow()
     async with SessionLocal() as db:
+        if clear_trips:
+            await db.execute(delete(Trip))
+            await db.flush()
+
         for h in HOSPITALS:
             obj = await db.get(Hospital, h["id"])
             data = {
@@ -197,7 +203,8 @@ async def seed() -> None:
                 setattr(amb, k, v)
 
         await db.commit()
-    print(f"seeded {len(HOSPITALS)} hospitals, {len(SIGNALS)} signals, 1 ambulance (RR Nagar, Bangalore)")
+    cleared = "; cleared trips" if clear_trips else ""
+    print(f"seeded {len(HOSPITALS)} hospitals, {len(SIGNALS)} signals, 1 ambulance (RR Nagar, Bangalore){cleared}")
 
 
 def dry_run() -> None:
@@ -218,11 +225,12 @@ def dry_run() -> None:
 def main() -> None:
     p = argparse.ArgumentParser(prog="app.seed")
     p.add_argument("--dry-run", action="store_true", help="print seed data without touching the DB")
+    p.add_argument("--clear-trips", action="store_true", help="delete all trips before seeding (trip state is not reset otherwise)")
     args = p.parse_args()
     if args.dry_run:
         dry_run()
     else:
-        asyncio.run(seed())
+        asyncio.run(seed(clear_trips=args.clear_trips))
 
 
 if __name__ == "__main__":

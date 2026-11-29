@@ -15,7 +15,7 @@
 | 5 | Continuous route monitoring | `app/trips` monitoring loop + recalculation triggers |
 | 6 | Mid-journey hospital reassessment | `app/trips` reassessment + hysteresis + `HOSPITAL_CHANGED` |
 | 7 | ETA calculation | `app/eta` live ETA + `ETA_UPDATED` + confidence |
-| 8 | Centralized dashboard | `app/realtime` WebSocket + `frontend/` React map UI + event log |
+| 8 | Centralized dashboard | `app/realtime` WebSocket + `frontend/` React map UI + event log + persisted `events` history |
 
 ## Stack
 
@@ -59,8 +59,9 @@ See [`docs/SHIPPED-V1.md`](docs/SHIPPED-V1.md). **Runs without OSRM (haversine f
 
 ```bash
 cp .env.example .env
-docker compose up --build          # works WITHOUT OSRM (haversine fallback)
+docker compose up --build          # works WITHOUT OSRM; `seed` service auto-seeds once
 # or one-shot: .\scripts\run.ps1  (Windows) / ./scripts/run.sh
+# optional: python -m app.seed --clear-trips  # reset stale trip state
 # real road routing (objective 2): put a SMALL region.osm.pbf in osrm/data, then:
 docker compose --profile osrm up -d   # builds graph with OSRM car.lua; see osrm/README
 ```
@@ -123,6 +124,7 @@ GET    /api/v1/route?from_lat&from_lon&to_lat&to_lon     OSRM route (fallback ha
 POST   /api/v1/signals/{id}/status        signal controller update (simulated or real)
 
 WS     /api/v1/ws                          live event stream
+GET    /api/v1/events?type&trip_id&limit  persisted event history
 GET    /health                             liveness
 ```
 

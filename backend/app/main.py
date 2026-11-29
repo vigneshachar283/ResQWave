@@ -42,7 +42,22 @@ async def lifespan(app: FastAPI):
             pass
 
 
-app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="ResQWave API",
+    version="0.1.0",
+    description="Small-scale ambulance dispatch demo: real-time tracking, optimized routing with haversine fallback + optional OSRM, hospital recommendation, simulated traffic green-wave, ETA, mid-journey reassessment, persisted events, and a live dashboard.",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_tags=[
+        {"name": "system", "description": "health + root"},
+        {"name": "ingest", "description": "ambulance GPS + hospital availability + signal ingest"},
+        {"name": "hospitals", "description": "hospital recommendation + availability"},
+        {"name": "trips", "description": "dispatch + route + ETA + reassess + recalculate"},
+        {"name": "signals", "description": "traffic signals + simulated green-wave"},
+        {"name": "realtime", "description": "WebSocket + persisted event history"},
+    ],
+    lifespan=lifespan,
+)
 
 app.add_middleware(
     CORSMiddleware,

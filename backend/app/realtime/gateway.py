@@ -1,11 +1,15 @@
-"""WebSocket gateway: stream bus events to dashboard clients."""
+"""WebSocket gateway + durable event history."""
 
 from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import EventRow
+from app.db.session import get_db
 from app.events.bus import EventBus
 
 router = APIRouter(tags=["realtime"])
@@ -28,6 +32,32 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         pass
     finally:
         connections.discard(websocket)
+
+
+@router.get("/api/v1/events")
+async def list_events(
+    event_type: str | None = Query(default=None, alias="type"),
+    trip_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    """Append-only event audit history (objective 8), newest first."""
+    stmt = select(EventRow).order_by(EventRow.ts.desc()).limit(limit)
+    if event_type:
+        stmt = stmt.where(EventRow.type == event_type)
+    if trip_id:
+        stmt = stmt.where(EventRow.trip_id == trip_id)
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "type": r.type,
+            "ts": r.ts.isoformat() if r.ts else None,
+            "trip_id": r.trip_id,
+            "payload": r.payload or {},
+        }
+        for r in rows
+    ]
 
 
 async def _fanout(bus: EventBus) -> None:

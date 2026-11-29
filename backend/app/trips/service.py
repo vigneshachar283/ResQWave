@@ -94,7 +94,7 @@ class TripService:
     ) -> Trip:
         required = required_facilities or []
         ranked = await recommend(
-            db, lat=ambulance_lat, lon=ambulance_lon, required_facilities={f.upper() for f in required}, limit=1
+            db, lat=ambulance_lat, lon=ambulance_lon, required_facilities={f.upper() for f in required}, limit=5
         )
         destination_id = ranked[0].candidate.id if ranked else None
 
@@ -109,6 +109,8 @@ class TripService:
         )
         db.add(trip)
         await db.commit()
+
+        trip.recommendations = ranked
 
         await self._set_state(db, trip, TripState.EN_ROUTE)
         await self.recalculate(db, trip, ambulance_lat, ambulance_lon, None, reason="initial_dispatch")
