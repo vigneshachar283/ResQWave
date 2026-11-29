@@ -1,0 +1,102 @@
+name: resqwave
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: resqwave
+      POSTGRES_PASSWORD: resqwave
+      POSTGRES_DB: resqwave
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resqwave -d resqwave"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  # OPTIONAL real road-network routing. Off by default (app uses haversine fallback).
+  # Enable: docker compose --profile osrm up -d   (needs small region.osm.pbf in osrm/data)
+  # Build OSRM graph once, then start routing server.
+  osrm-init:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    profiles: ["osrm"]
+    volumes:
+      - ./osrm/data:/data
+      - ./osrm/profiles:/profiles
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -f /data/region.osm.pbf ]; then
+          osrm-extract -p /usr/local/share/osrm/profiles/car.lua /data/region.osm.pbf && \
+          osrm-partition /data/region.osrm && \
+          osrm-customize /data/region.osrm
+        else
+          echo "no /data/region.osm.pbf found; skipping OSRM build (see osrm/README.md)"
+        fi
+    depends_on: []
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    profiles: ["osrm"]
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./osrm/data:/data
+    command: ["osrm-routed", "--algorithm", "mld", "/data/region.osrm"]
+    depends_on:
+      osrm-init:
+        condition: service_completed_successfully
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://resqwave:resqwave@postgres:5432/resqwave
+      REDIS_URL: redis://redis:6379/0
+      OSRM_URL: http://osrm:5000
+      FRONTEND_ORIGIN: http://localhost:5173
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_started
+
+  # Optional demo data generator
+  sim:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    profiles: ["sim"]
+    command: ["python", "-m", "app.sim", "--base-url", "http://backend:8000", "--loops", "10"]
+    depends_on:
+      backend:
+        condition: service_started
+
+volumes:
+  postgres-data:
