@@ -27,3 +27,4 @@ osrm/data/
 .vscode/
 .idea/
 .DS_Store
+*.tsbuildinfo
