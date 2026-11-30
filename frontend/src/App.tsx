@@ -23,7 +23,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 function json(body: unknown): RequestInit { return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }; }
 function num(v: unknown, digits = 1): string { return typeof v === "number" ? v.toFixed(digits) : "—"; }
 function str(v: unknown): string { return v == null || v === "" ? "—" : String(v); }
-function formatDistance(m: number | null): string { if (m == null) return "—"; return m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`; }
+function formatDistance(m: number | null): string { if (m == null) return "—"; const value = m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`; return `~${value}`; }
 function formatSeconds(s: number | null): string { if (s == null) return "—"; return s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`; }
 function formatTime(ts: unknown): string { if (!ts) return "—"; const d = new Date(String(ts)); return Number.isNaN(d.getTime()) ? "—" : d.toLocaleTimeString(); }
 
@@ -49,8 +49,9 @@ export default function App() {
   const tripId = trip?.id ?? null;
   const tripIdRef = useRef<string | null>(null);
   const destination = recommendations[0] ?? null;
-  const routeDistance = typeof route?.properties?.distance_m === "number" ? route.properties.distance_m as number : null;
-  const routeDuration = typeof route?.properties?.duration_s === "number" ? route.properties.duration_s as number : null;
+  const routeMeta = route as (GeoJSON.Feature & { distance_m?: number; duration_s?: number }) | null;
+  const routeDistance = typeof routeMeta?.properties?.distance_m === "number" ? routeMeta.properties.distance_m : typeof routeMeta?.distance_m === "number" ? routeMeta.distance_m : routeLengthM(route);
+  const routeDuration = typeof routeMeta?.properties?.duration_s === "number" ? routeMeta.properties.duration_s : typeof routeMeta?.duration_s === "number" ? routeMeta.duration_s : null;
   const greenWaveActive = (greenWave as { active?: boolean } | null)?.active ?? false;
   const suggestedSpeed = (greenWave as { suggested_speed_mps?: number } | null)?.suggested_speed_mps ?? null;
 
@@ -104,7 +105,9 @@ export default function App() {
     ws.onmessage = (msg) => {
       const evt = JSON.parse(msg.data) as ResQEvent;
       setEvents((p) => [evt, ...p].slice(0, 80));
-      if (evt.type === "ROUTE_UPDATED" || evt.type === "HOSPITAL_CHANGED" || evt.type === "ETA_UPDATED" || evt.type === "GREEN_WAVE_UPDATE") {
+      if (evt.type === "ETA_UPDATED") { setEta(evt.payload); }
+      if (evt.type === "GREEN_WAVE_UPDATE") { setGreenWave(evt.payload); }
+      if (evt.type === "ROUTE_UPDATED" || evt.type === "HOSPITAL_CHANGED") {
         const id = evt.trip_id ?? tripIdRef.current;
         if (id) void loadTripDetails(id).catch(() => {});
       }
@@ -116,7 +119,10 @@ export default function App() {
   const signalMarkers = useMemo<SignalMarker[]>(() => signals.map((s) => ({ ...s, greenWave: greenWaveIds(greenWave).includes(s.id) })), [signals, greenWave]);
   const hospitalLatLon = useMemo(() => routeEnd(route), [route]);
   const handleMapClick = useCallback((loc: LatLon) => void startDemo(loc), [requiredFacilities]);
-  const picked = destination ?? (trip?.destination_hospital_id ? hospitals.find((h) => h.id === trip.destination_hospital_id) ?? null : null);
+  const destinationId = trip?.destination_hospital_id ?? null;
+  const destinationRec = destinationId ? recommendations.find((h) => h.id === destinationId) : undefined;
+  const destinationHospital = destinationId ? hospitals.find((h) => h.id === destinationId) : undefined;
+  const picked = destinationRec || destinationHospital ? { ...(destinationHospital ?? {}), ...(destinationRec ?? {}) } : destination ?? null;
   const trafficList = (upcoming.length ? upcoming : signalMarkers).slice(0, 6);
 
   return <div className="app">
@@ -137,7 +143,7 @@ export default function App() {
 
     <main className="grid">
       <section className="card mapcard"><div className="cardHead"><div><h2>Live map</h2><p>Click anywhere to choose start · small-scale demo</p></div><span className="pill">RR Nagar</span></div><MapView ambulance={ambulance ?? selectedLocation} route={route} hospital={hospitalLatLon} hospitals={hospitals} signals={signalMarkers} onSelectLocation={handleMapClick} /><div className="legend">{MAP_LEGEND.map(([icon, label]) => <span key={label}><b>{icon}</b>{label}</span>)}<em>selected {num(selectedLocation.lat, 4)}, {num(selectedLocation.lon, 4)}</em></div></section>
-      <aside className="side"><section className="card hospitalCard"><h2>Nearest suitable hospital</h2><HospitalDetail h={picked} /></section><section className="card"><h2>Route + ETA</h2><KV k="State" v={trip?.state} /><KV k="ETA" v={formatTime(trip?.eta ?? eta?.eta)} /><KV k="Remaining" v={formatSeconds(typeof eta?.remaining_seconds === "number" ? eta.remaining_seconds : routeDuration)} /><KV k="Distance" v={formatDistance(routeDistance)} /><KV k="Confidence" v={eta ? num(eta.confidence, 2) : null} /><KV k="Destination" v={trip?.destination_hospital_id} /></section><section className="card"><h2>Traffic + green-wave</h2><KV k="Upcoming" v={`${trafficList.length}`} /><KV k="Green-wave" v={greenWaveActive ? "active" : "inactive"} /><KV k="Suggested speed" v={suggestedSpeed ? `${suggestedSpeed.toFixed(1)} m/s` : "—"} /><div className="trafficList">{trafficList.map((s) => <div key={s.id}><span className={`signalDot ${(s.phase_state ?? s.current_phase ?? "RED").toLowerCase()}`} /><b>{s.id}</b><span>{s.phase_state ?? s.current_phase ?? "RED"}</span><small>{s.road ?? ""}</small></div>)}</div></section></aside>
+      <aside className="side"><section className="card hospitalCard"><h2>Nearest suitable hospital</h2><HospitalDetail h={picked} /></section><section className="card"><h2>Route + ETA</h2><KV k="State" v={trip?.state} /><KV k="ETA" v={formatTime(trip?.eta ?? eta?.eta)} /><KV k="Remaining" v={formatSeconds(typeof eta?.remaining_seconds === "number" ? eta.remaining_seconds : routeDuration)} /><KV k="Distance" v={formatDistance(routeDistance)} /><KV k="Confidence" v={eta && typeof eta.confidence === "number" ? `${num(eta.confidence, 2)}` : "~approx"} /><KV k="Destination" v={trip?.destination_hospital_id} /></section><section className="card"><h2>Traffic + green-wave</h2><KV k="Upcoming" v={`${trafficList.length}`} /><KV k="Green-wave" v={greenWaveActive ? "active" : "inactive"} /><KV k="Suggested speed" v={suggestedSpeed ? `${suggestedSpeed.toFixed(1)} m/s` : "~approx speed"} /><div className="trafficList">{trafficList.map((s) => <div key={s.id}><span className={`signalDot ${(s.phase_state ?? s.current_phase ?? "RED").toLowerCase()}`} /><b>{s.id}</b><span>{s.phase_state ?? s.current_phase ?? "RED"}</span><small>{s.road ?? ""}</small></div>)}</div></section></aside>
     </main>
 
     <section className="card recommendations"><div className="cardHead"><div><h2>Hospital recommendation</h2><p>Hard filters + travel time + beds + facilities + freshness</p></div></div><div className="recgrid">{recommendations.length ? recommendations.map((h) => <article className="rec" key={h.id}><b>{h.name}</b><span>score {(h.score ?? 0).toFixed(3)} · ETA {h.eta_minutes ?? "—"} min · beds {h.available_beds}</span><div className="miniBars"><i style={{ width: `${Math.round(((h.breakdown?.time ?? 0)) * 100)}%` }} /><i style={{ width: `${Math.round(((h.breakdown?.beds ?? 0)) * 100)}%` }} /><i style={{ width: `${Math.round(((h.breakdown?.facility ?? 0)) * 100)}%` }} /></div><small>{(h.facilities ?? []).join(", ")}</small><small>time {h.breakdown?.time ?? 0} · beds {h.breakdown?.beds ?? 0} · facility {h.breakdown?.facility ?? 0} · fresh {h.breakdown?.freshness ?? 0}</small></article>) : <p className="muted">No suitable hospital. Try fewer required facilities.</p>}</div></section>
@@ -150,6 +156,20 @@ export default function App() {
 
 function Metric({ title, value, hint }: { title: string; value: string; hint?: string }) { return <section className="metric"><span>{title}</span><b>{value}</b>{hint && <small>{hint}</small>}</section>; }
 function greenWaveIds(g: Record<string, unknown> | null): string[] { return (((g?.requests as { signal_id?: string }[]) ?? []).map((r) => r.signal_id).filter(Boolean) as string[]); }
+function routeLengthM(route: GeoJSON.Feature | null): number | null {
+  if (!route?.geometry || route.geometry.type !== "LineString" || route.geometry.coordinates.length < 2) return null;
+  const coords = route.geometry.coordinates;
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) total += haversineM(coords[i - 1], coords[i]);
+  return total > 0 ? total : null;
+}
+function haversineM(a: number[], b: number[]): number {
+  const R = 6371000;
+  const lat1 = a[1] * Math.PI / 180, lat2 = b[1] * Math.PI / 180;
+  const dLat = (b[1] - a[1]) * Math.PI / 180, dLon = (b[0] - a[0]) * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 function routeEnd(route: GeoJSON.Feature | null): LatLon | null { const c = (route?.geometry as GeoJSON.LineString | undefined)?.coordinates; if (!c?.length) return null; const last = c[c.length - 1]; return { lon: last[0], lat: last[1] }; }
 function KV({ k, v }: { k: string; v: unknown }) { return <div className="kv"><span>{k}</span><b>{str(v)}</b></div>; }
 function HospitalDetail({ h }: { h: HospitalLike | null }) { if (!h) return <p className="muted">No suitable hospital found. Try fewer required facilities.</p>; return <div className="hospitalDetail"><h3>{h.name}</h3><div className="hospitalStats"><span><b>{h.available_beds ?? "—"}</b><small>beds free</small></span><span><b>{h.total_beds ?? "—"}</b><small>total</small></span><span><b>{h.trauma_level ?? "—"}</b><small>trauma</small></span></div><KV k="ICU" v={h.facilities?.includes("ICU") ? "yes" : "no"} /><KV k="Accepting" v={h.accepting === false ? "no" : "yes"} /><p className="chips">{(h.facilities ?? []).slice(0, 12).map((f) => <span key={f}>{f}</span>)}</p></div>; }
